@@ -28,7 +28,15 @@ type SummaryRow = {
   in_app_plays: number;
   in_app_plays_friends?: number;
   historical_plays?: number;
+  historical_ms_played?: number;
+  historical_hours_played?: number;
+  historical_first_played_at?: string | null;
+  historical_last_played_at?: string | null;
   owner_in_app_plays?: number;
+  owner_in_app_ms_played?: number;
+  owner_lifetime_plays?: number;
+  owner_lifetime_ms_played?: number;
+  owner_lifetime_hours_played?: number;
   last_played_at?: string | null;
 };
 type LegacyCountRow = {
@@ -145,7 +153,24 @@ export async function GET(request: NextRequest) {
   const { data, error } = await admin
     .from("track_play_summary")
     .select(
-      "track_id, lifetime_plays, lifetime_plays_frozen, in_app_plays, in_app_plays_friends, historical_plays, owner_in_app_plays, last_played_at"
+      [
+        "track_id",
+        "lifetime_plays",
+        "lifetime_plays_frozen",
+        "in_app_plays",
+        "in_app_plays_friends",
+        "historical_plays",
+        "historical_ms_played",
+        "historical_hours_played",
+        "historical_first_played_at",
+        "historical_last_played_at",
+        "owner_in_app_plays",
+        "owner_in_app_ms_played",
+        "owner_lifetime_plays",
+        "owner_lifetime_ms_played",
+        "owner_lifetime_hours_played",
+        "last_played_at",
+      ].join(", ")
     )
     .in("track_id", ids);
 

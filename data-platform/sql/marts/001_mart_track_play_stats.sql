@@ -6,6 +6,7 @@ select
   any_value(album_name) as album_name,
   countif(ms_played >= 30000) as counted_plays,
   count(*) as total_events,
+  sum(ms_played) as ms_played,
   round(sum(ms_played) / 1000 / 60 / 60, 4) as hours_played,
   count(distinct local_date) as active_days,
   min(ts) as first_played_at,

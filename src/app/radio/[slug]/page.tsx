@@ -39,6 +39,12 @@ function relativeTime(iso: string | null): string {
 
 const POLL_MS = 20000;
 
+function compactHours(hours: number) {
+  if (!Number.isFinite(hours) || hours <= 0) return null;
+  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m`;
+  return `${hours.toLocaleString(undefined, { maximumFractionDigits: hours < 10 ? 1 : 0 })}h`;
+}
+
 function newSessionId() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return crypto.randomUUID();
@@ -318,6 +324,18 @@ export default function ChannelLoopPage() {
                 <div className="text-[11px] uppercase tracking-wide text-text-muted">Radio plays</div>
               </div>
             </div>
+          )}
+
+          {playCounts && playCounts.ownerLifetimePlays > 0 && (
+            <p className="mt-3 text-[11px] leading-5 text-text-muted">
+              Host history:{" "}
+              <span className="tabular-nums text-text-tertiary">
+                {playCounts.ownerLifetimePlays.toLocaleString()} plays
+                {compactHours(playCounts.ownerLifetimeHoursPlayed)
+                  ? ` · ${compactHours(playCounts.ownerLifetimeHoursPlayed)}`
+                  : ""}
+              </span>
+            </p>
           )}
         </div>
 

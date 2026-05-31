@@ -59,6 +59,17 @@ The Next.js app reads the warehouse baseline through Supabase:
 2. Run `node scripts/seed/backfill-play-baseline.mjs` to upsert BigQuery counted plays into `track_play_baseline`.
 3. Add `track_audio` rows for uploaded R2 audio. Tracks without a ready row stay visible and run in timer mode.
 
+For the fuller app import, apply migrations through
+`019_spotify_import_metadata.sql`, then run:
+
+```bash
+npm run import:spotify -- --cloud-run-env
+```
+
+That imports the Spotify-backed catalog into Supabase: artists, tracks,
+playlists, playlist membership, saved library, historical host play counts and
+hours, and best-effort R2 audio matches.
+
 ## Later, For Automation
 
 1. Deploy a Cloud Run job for reverse-ETL into Supabase.

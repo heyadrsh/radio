@@ -7,6 +7,9 @@ interface PlaySummaryRow {
   lifetime_plays_frozen: number;
   in_app_plays: number;
   owner_in_app_plays: number;
+  historical_hours_played?: number;
+  owner_lifetime_plays?: number;
+  owner_lifetime_hours_played?: number;
   last_played_at: string | null;
 }
 type SummarySelect = {
@@ -42,7 +45,9 @@ export async function GET(request: NextRequest) {
   if (trackId) {
     const { data: playCount } = await summaryClient
       .from("track_play_summary")
-      .select("track_id, lifetime_plays, lifetime_plays_frozen, in_app_plays, owner_in_app_plays, last_played_at")
+      .select(
+        "track_id, lifetime_plays, lifetime_plays_frozen, in_app_plays, owner_in_app_plays, historical_hours_played, owner_lifetime_plays, owner_lifetime_hours_played, last_played_at"
+      )
       .eq("track_id", parseInt(trackId))
       .maybeSingle();
 
@@ -54,6 +59,9 @@ export async function GET(request: NextRequest) {
       hostPlays: stats?.owner_in_app_plays || 0,
       lifetimePlaysFrozen: stats?.lifetime_plays_frozen || 0,
       inAppPlays: stats?.in_app_plays || 0,
+      historicalHoursPlayed: Number(stats?.historical_hours_played || 0),
+      ownerLifetimePlays: stats?.owner_lifetime_plays || stats?.lifetime_plays || 0,
+      ownerLifetimeHoursPlayed: Number(stats?.owner_lifetime_hours_played || 0),
       lastPlayedAt: stats?.last_played_at || null,
     });
   }
@@ -101,6 +109,9 @@ export async function GET(request: NextRequest) {
       track_id,
       lifetime_plays,
       owner_in_app_plays,
+      historical_hours_played,
+      owner_lifetime_plays,
+      owner_lifetime_hours_played,
       last_played_at
     `)
     .order("lifetime_plays", { ascending: false })
