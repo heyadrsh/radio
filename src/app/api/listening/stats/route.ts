@@ -1,15 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
-interface PlayCountRow {
+interface PlaySummaryRow {
   track_id: number;
-  total_plays: number;
-  host_plays: number;
+  lifetime_plays: number;
+  lifetime_plays_frozen: number;
+  in_app_plays: number;
+  owner_in_app_plays: number;
   last_played_at: string | null;
 }
+type SummarySelect = {
+  eq(column: string, value: number): {
+    maybeSingle(): Promise<{ data: PlaySummaryRow | null }>;
+  };
+  in(column: string, values: number[]): Promise<{ data: PlaySummaryRow[] | null }>;
+  order(column: string, options: { ascending: boolean }): {
+    limit(count: number): Promise<{ data: PlaySummaryRow[] | null }>;
+  };
+};
+type SummaryClient = {
+  from(table: "track_play_summary"): {
+    select(columns: string): SummarySelect;
+  };
+};
 
 export async function GET(request: NextRequest) {
   const supabase = await createClient();
+  const summaryClient = supabase as unknown as SummaryClient;
 
   const {
     data: { user },
@@ -23,18 +40,20 @@ export async function GET(request: NextRequest) {
   const artistId = url.searchParams.get("artist_id");
 
   if (trackId) {
-    const { data: playCount } = await supabase
-      .from("track_play_counts" as any)
-      .select("*")
+    const { data: playCount } = await summaryClient
+      .from("track_play_summary")
+      .select("track_id, lifetime_plays, lifetime_plays_frozen, in_app_plays, owner_in_app_plays, last_played_at")
       .eq("track_id", parseInt(trackId))
-      .single();
+      .maybeSingle();
 
-    const stats = playCount as PlayCountRow | null;
+    const stats = playCount as PlaySummaryRow | null;
 
     return NextResponse.json({
       trackId: parseInt(trackId),
-      totalPlays: stats?.total_plays || 0,
-      hostPlays: stats?.host_plays || 0,
+      totalPlays: stats?.lifetime_plays || 0,
+      hostPlays: stats?.owner_in_app_plays || 0,
+      lifetimePlaysFrozen: stats?.lifetime_plays_frozen || 0,
+      inAppPlays: stats?.in_app_plays || 0,
       lastPlayedAt: stats?.last_played_at || null,
     });
   }
@@ -58,15 +77,15 @@ export async function GET(request: NextRequest) {
 
     const trackIds = tracks.map((t) => t.id);
 
-    const { data: playCounts } = await supabase
-      .from("track_play_counts" as any)
-      .select("total_plays, host_plays")
+    const { data: playCounts } = await summaryClient
+      .from("track_play_summary")
+      .select("lifetime_plays, owner_in_app_plays")
       .in("track_id", trackIds);
 
-    const counts = playCounts as { total_plays: number; host_plays: number }[] || [];
+    const counts = playCounts as { lifetime_plays: number; owner_in_app_plays: number }[] || [];
 
-    const totalPlays = counts.reduce((sum, c) => sum + (c.total_plays || 0), 0);
-    const hostPlays = counts.reduce((sum, c) => sum + (c.host_plays || 0), 0);
+    const totalPlays = counts.reduce((sum, c) => sum + (c.lifetime_plays || 0), 0);
+    const hostPlays = counts.reduce((sum, c) => sum + (c.owner_in_app_plays || 0), 0);
 
     return NextResponse.json({
       artistId: parseInt(artistId),
@@ -76,22 +95,29 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  const { data: topTracks } = await supabase
-    .from("track_play_counts" as any)
+  const { data: topTracks } = await summaryClient
+    .from("track_play_summary")
     .select(`
       track_id,
-      total_plays,
-      host_plays,
+      lifetime_plays,
+      owner_in_app_plays,
       last_played_at
     `)
-    .order("total_plays", { ascending: false })
+    .order("lifetime_plays", { ascending: false })
     .limit(20);
 
   if (!topTracks?.length) {
     return NextResponse.json({ topTracks: [] });
   }
 
-  const trackIds = (topTracks as PlayCountRow[]).map((t) => t.track_id);
+  const summaryRows = (topTracks as PlaySummaryRow[]).map((row) => ({
+    track_id: row.track_id,
+    total_plays: row.lifetime_plays,
+    host_plays: row.owner_in_app_plays,
+    last_played_at: row.last_played_at,
+  }));
+
+  const trackIds = summaryRows.map((t) => t.track_id);
 
   interface TrackDetail {
     id: number;
@@ -107,7 +133,7 @@ export async function GET(request: NextRequest) {
 
   const trackDetails = trackDetailsData as TrackDetail[] | null;
 
-  const tracksWithStats = (topTracks as PlayCountRow[]).map((stat) => ({
+  const tracksWithStats = summaryRows.map((stat) => ({
     ...stat,
     track: trackDetails?.find((t) => t.id === stat.track_id),
   }));

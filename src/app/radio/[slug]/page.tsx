@@ -2,17 +2,20 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams } from "next/navigation";
+import { useListenTracker } from "@/hooks/useListenTracker";
+import { usePlayCounts } from "@/hooks/usePlayCounts";
 
 interface LoopTrack {
   id: number;
   title: string;
   artist: string | null;
   file_url: string | null;
+  audio_provider: "r2" | "youtube" | "apple_preview" | "legacy" | "timer";
   cover_url: string | null;
   duration_ms: number;
 }
 interface LoopData {
-  channel: { name: string; slug: string; updated_at: string | null };
+  channel: { id: number; name: string; slug: string; updated_at: string | null };
   is_playing: boolean;
   loop_count: number;
   current_index: number;
@@ -36,6 +39,13 @@ function relativeTime(iso: string | null): string {
 
 const POLL_MS = 20000;
 
+function newSessionId() {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 // Listener view. Once "tuned in", the client plays through the WHOLE loop locally
 // — advancing on the audio `ended` event (and natively looping a single-song
 // channel) — so it never goes silent between songs. The server is polled only to
@@ -51,6 +61,9 @@ export default function ChannelLoopPage() {
   const [tunedIn, setTunedIn] = useState(false);
   const [playingIndex, setPlayingIndex] = useState(0);
   const [metaOpen, setMetaOpen] = useState(false);
+  const [trackIsAdvancing, setTrackIsAdvancing] = useState(false);
+  const [playbackSessionId, setPlaybackSessionId] = useState(() => newSessionId());
+  const [playCountRefresh, setPlayCountRefresh] = useState(0);
 
   const audioRef = useRef<HTMLAudioElement>(null);
   const tracksRef = useRef<LoopTrack[]>([]);
@@ -58,6 +71,22 @@ export default function ChannelLoopPage() {
   const silenceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tunedInRef = useRef(false);
   const dataRef = useRef<LoopData | null>(null);
+
+  const localTrack = tunedIn ? tracksRef.current[playingIndex] ?? null : null;
+  const activeTrack = localTrack ?? data?.current_track ?? null;
+  const activeMode = activeTrack?.file_url ? "audio" : "timer";
+  const { counts: playCounts } = usePlayCounts(activeTrack?.id ?? null, playCountRefresh);
+
+  useListenTracker({
+    trackId: tunedIn ? activeTrack?.id ?? null : null,
+    channelId: data?.channel.id ?? null,
+    sessionId: playbackSessionId,
+    mode: activeMode,
+    source: activeTrack?.audio_provider ?? (activeMode === "timer" ? "timer" : "r2"),
+    durationMs: activeTrack?.duration_ms ?? null,
+    isPlaying: tunedIn && !!activeTrack && trackIsAdvancing,
+    onCounted: () => setPlayCountRefresh((value) => value + 1),
+  });
 
   const fetchLoop = useCallback(async (): Promise<LoopData | null> => {
     try {
@@ -112,6 +141,8 @@ export default function ChannelLoopPage() {
       const idx = ((i % tracks.length) + tracks.length) % tracks.length;
       indexRef.current = idx;
       setPlayingIndex(idx);
+      setPlaybackSessionId(newSessionId());
+      setTrackIsAdvancing(false);
       clearSilence();
 
       const t = tracks[idx];
@@ -124,13 +155,17 @@ export default function ChannelLoopPage() {
         } catch {
           /* seek may throw before metadata loads — harmless */
         }
-        audio.play().catch(() => {});
+        audio
+          .play()
+          .then(() => setTrackIsAdvancing(true))
+          .catch(() => setTrackIsAdvancing(false));
         setMediaSession(t, dataRef.current?.channel.name ?? "");
       } else {
         // Audioless track: stay silent but keep the loop's timeline moving.
         audio.removeAttribute("src");
         audio.load();
         const remain = Math.max(1000, (t.duration_ms || 180000) - positionMs);
+        setTrackIsAdvancing(true);
         silenceTimer.current = setTimeout(() => playAt(indexRef.current + 1, 0), remain);
       }
     },
@@ -144,6 +179,7 @@ export default function ChannelLoopPage() {
     if (!tunedIn) {
       clearSilence();
       audio?.pause();
+      setTrackIsAdvancing(false);
       return;
     }
     const d = dataRef.current;
@@ -200,17 +236,24 @@ export default function ChannelLoopPage() {
     );
   }
 
-  const localTrack = tunedIn ? tracksRef.current[playingIndex] ?? null : null;
-  const shown = localTrack ?? data.current_track;
+  const shown = activeTrack;
   const shownNext =
     tunedIn && tracksRef.current.length
       ? tracksRef.current[(playingIndex + 1) % tracksRef.current.length]
       : data.next_track;
-  const anyAudio = (data.tracks || []).some((t) => t.file_url) || !!data.current_track?.file_url;
+  const hasLoop = (data.tracks || []).length > 0;
 
   return (
     <main className="relative min-h-screen flex flex-col items-center justify-center bg-void px-6 py-10">
-      <audio ref={audioRef} onEnded={() => playAt(indexRef.current + 1, 0)} />
+      <audio
+        ref={audioRef}
+        onPlaying={() => setTrackIsAdvancing(true)}
+        onPause={() => setTrackIsAdvancing(false)}
+        onEnded={() => {
+          setTrackIsAdvancing(false);
+          playAt(indexRef.current + 1, 0);
+        }}
+      />
 
       <div className="absolute inset-0 pointer-events-none">
         <div
@@ -259,6 +302,23 @@ export default function ChannelLoopPage() {
             </p>
             <p className="text-sm text-text-tertiary truncate">{shown?.artist ?? "—"}</p>
           </div>
+
+          {playCounts && (playCounts.lifetimePlays > 0 || playCounts.inAppPlays > 0) && (
+            <div className="mt-4 grid grid-cols-2 gap-3 text-left">
+              <div>
+                <div className="text-sm font-semibold tabular-nums text-text-primary">
+                  {playCounts.lifetimePlays.toLocaleString()}
+                </div>
+                <div className="text-[11px] uppercase tracking-wide text-text-muted">Lifetime</div>
+              </div>
+              <div>
+                <div className="text-sm font-semibold tabular-nums text-text-primary">
+                  {playCounts.inAppPlays.toLocaleString()}
+                </div>
+                <div className="text-[11px] uppercase tracking-wide text-text-muted">Radio plays</div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Meta cluster — loop count is the always-visible "this is live/fresh" signal;
@@ -296,7 +356,7 @@ export default function ChannelLoopPage() {
           )}
         </div>
 
-        {anyAudio && (
+        {hasLoop && (
           <button
             onClick={() => setTunedIn((v) => !v)}
             className={`mt-7 px-8 py-3 rounded-full font-medium transition-opacity hover:opacity-90 ${
@@ -307,7 +367,7 @@ export default function ChannelLoopPage() {
             {tunedIn ? "Stop" : "Tune in"}
           </button>
         )}
-        {!anyAudio && <p className="mt-7 text-xs text-text-muted">No audio on this loop yet.</p>}
+        {!hasLoop && <p className="mt-7 text-xs text-text-muted">No tracks on this loop yet.</p>}
       </div>
     </main>
   );

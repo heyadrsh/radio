@@ -1,0 +1,6 @@
+[
+  {"name":"spotify_track_uri","type":"STRING"},
+  {"name":"track_name","type":"STRING"},
+  {"name":"artist_name","type":"STRING"},
+  {"name":"album_name","type":"STRING"}
+]
